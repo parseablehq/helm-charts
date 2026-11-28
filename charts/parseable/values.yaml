@@ -108,7 +108,7 @@ parseable:
   ## Enterprise edition
   ## -----------------------------------------------------------------------
   ## Flip `enabled: true` to run Parseable Enterprise instead of OSS. Requires
-  ## a versioned image v3.2.8+ for standalone; edge/latest are accepted.
+  ## a versioned image v3.2.8+ for standalone; latest is accepted.
   ## Distributed mode also deploys Prism.
   enterprise:
     enabled: false

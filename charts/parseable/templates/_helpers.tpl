@@ -161,10 +161,10 @@ Image reference for the readiness-wait init containers.
   {{- $tag := $ent.image.tag | default .Chart.AppVersion -}}
   {{- $floatingTag := or (eq $tag "edge") (eq $tag "latest") -}}
   {{- if and (not $floatingTag) (not (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag)) -}}
-    {{- fail (printf "Enterprise standalone requires parseable.enterprise.image.tag v3.2.8 or later (or edge/latest); got %q" $tag) -}}
+    {{- fail (printf "Enterprise standalone requires parseable.enterprise.image.tag v3.2.8 or later; got %q" $tag) -}}
   {{- end -}}
   {{- if and (not $floatingTag) (not (semverCompare ">=3.2.8" $tag)) -}}
-    {{- fail (printf "Enterprise standalone requires parseable.enterprise.image.tag v3.2.8 or later (or edge/latest); got %q" $tag) -}}
+    {{- fail (printf "Enterprise standalone requires parseable.enterprise.image.tag v3.2.8 or later; got %q" $tag) -}}
   {{- end -}}
 {{- end -}}
 {{- end }}
