@@ -8,8 +8,9 @@ helm pull parseable/parseable --untar
 cd parseable
 ```
 
-`values.yaml` holds the defaults. Layer an overlay from `overlays/` with `-f` to
-pick a topology / store, and stack `overlays/enterprise.yaml` for Enterprise.
+`values.yaml` holds the defaults. The pulled chart includes local overlays
+for each topology and store. The `overlays/enterprise.yaml` overlay selects
+distributed mode; use the values below for Enterprise standalone.
 
 ```
 overlays/
@@ -19,6 +20,137 @@ overlays/
   azure.yaml        distributed on Azure Blob
   enterprise.yaml   adds prism; layer on top of a store overlay
 ```
+
+## Standalone Enterprise (single pod, local-store)
+
+Enterprise standalone requires image v3.2.8 or later. Follow these steps to
+deploy it with local storage. For OSS standalone, leave `enterprise.enabled`
+false and configure `parseable.image` instead of `parseable.enterprise.image`.
+
+**1. Create namespace**
+
+```sh
+kubectl create namespace parseable
+```
+
+**2. Create secret file**
+
+```sh
+cat <<'EOF' > parseable-env-secret
+username=admin
+password=admin
+EOF
+```
+
+**3. Create Kubernetes Secret**
+
+```sh
+chmod 600 parseable-env-secret
+
+kubectl create secret generic parseable-env-secret \
+  --namespace parseable \
+  --from-env-file=parseable-env-secret
+```
+
+**4. Refresh the Helm repository**
+
+```sh
+helm repo update parseable
+```
+
+**5. Create override file**
+
+Create a `standalone-values.yaml` file with the following configuration:
+
+```yaml
+parseable:
+  deploymentMode: standalone
+
+  enterprise:
+    enabled: true
+    image:
+      repository: quay.io/parseablehq/parseable-enterprise
+      tag: "v3.2.8"
+      pullPolicy: Always
+
+  store:
+    type: local-store
+    secretName: parseable-env-secret
+
+  standalone:
+    unified:
+      env:
+        RUST_LOG: warn
+      resources:
+        requests:
+          cpu: 250m
+          memory: 1Gi
+        limits:
+          cpu: 500m
+          memory: 4Gi
+      persistence:
+        staging:
+          enabled: true
+          storageClass: <storage-class>
+          accessMode: ReadWriteOnce
+          size: 5Gi
+        data:
+          enabled: true
+          storageClass: <storage-class>
+          accessMode: ReadWriteOnce
+          size: 5Gi
+```
+
+Replace `<storage-class>` with your Kubernetes storage class. Both data and
+staging use PVCs in this example. Disabling data persistence uses `emptyDir`
+and loses local data when the pod is replaced; staging persistence must also
+be disabled in that case. Choose PVC settings before installation because
+Kubernetes does not allow changing StatefulSet `volumeClaimTemplates` in place.
+
+With no `enterprise.license` values, the Enterprise image uses its built-in
+license. A provided license JSON requires `enterprise.license.secretName` and
+`dataKey`. Enterprise standalone does not support legacy license signatures.
+It does not need a cluster secret.
+
+**6. Install Parseable**
+
+```sh
+helm upgrade --install parseable parseable/parseable \
+  --namespace parseable \
+  --values ./standalone-values.yaml \
+  --wait --timeout 10m
+```
+
+**7. Port-forward and access Parseable**
+
+```sh
+kubectl -n parseable port-forward svc/parseable-standalone-service 8000:80
+```
+
+Open [http://localhost:8000](http://localhost:8000) in your browser.
+
+### Upgrading an existing standalone installation
+
+If standalone Parseable was installed with chart 3.0.2 or earlier, do not
+upgrade it directly to chart 3.1.0 or newer. Create a separate installation,
+migrate and verify the data, and then move traffic. New installations are
+unaffected.
+
+---
+
+## Distributed (high availability)
+
+Distributed mode requires S3, GCS, or Azure Blob storage; `local-store` is
+standalone only. Enterprise distributed nodes require a cluster secret. With
+custom values, add `cluster.secret` to `store.secretName`; the
+`overlays/enterprise.yaml` overlay instead uses the separate
+`parseable-cluster-secret` Secret.
+
+Choose distributed PVC settings before installation. Changing ingestor staging
+or Enterprise querier hot-tier persistence later requires recreating the
+affected StatefulSet because its `volumeClaimTemplates` are immutable.
+
+For installation steps, see the [Distributed Kubernetes Installation Guide](https://www.parseable.com/docs/self-hosted/installation/distributed/kubernetes).
 
 ## Upgrading to 3.2.7
 
@@ -70,199 +202,6 @@ When removing only a retention rule, keep the dataset in `items`, set
 `retention.duration` to `0d` or an empty string, and retain `action: delete`.
 Installations that did not list any datasets are unaffected after removing the
 legacy `datasets: []` value or replacing it with `enabled: false` as above.
-
-## Standalone (single pod, local-store)
-
-For standalone, `standalone.unified.persistence.staging.enabled=true` creates a
-staging PVC; setting it to `false` uses `emptyDir`.
-With `local-store`, `standalone.unified.persistence.data.enabled=true` creates
-a data PVC; setting it to `false` uses `emptyDir` for the data directory.
-When local-store data is disabled, staging persistence must also be disabled;
-persisted staging metadata cannot be paired safely with ephemeral local data.
-With S3, GCS, or Azure Blob storage, no `/parseable/data` volume is created.
-
-```sh
-kubectl create namespace parseable
-
-kubectl -n parseable create secret generic parseable-env-secret \
-  --from-literal=addr=0.0.0.0:8000 \
-  --from-literal=username=admin \
-  --from-literal=password=admin
-
-helm install parseable ./ -n parseable -f overlays/standalone.yaml
-```
-
-### Upgrading an existing standalone installation
-
-New installations are not affected. If standalone Parseable was installed with
-chart 3.0.2 or earlier, do not upgrade it directly to chart 3.1.0. Create a
-separate installation, migrate and verify the data, and then move traffic.
-
-## Distributed (querier + ingestors)
-
-Create the namespace, then the object-store secret for your cloud (below).
-With `distributed.ingestor.persistence.staging.enabled=true`, each ingestor
-receives its own staging PVC; `false` uses `emptyDir`.
-Distributed mode does not support `local-store`; use S3, GCS, or Azure Blob
-Storage.
-
-For Enterprise, `distributed.querier.persistence.hotTier.enabled=true` creates
-one hot-tier PVC per querier; `false` uses `emptyDir`. These storage switches
-are install-time choices. Changing either switch later requires recreating the
-affected StatefulSet because its `volumeClaimTemplates` are immutable.
-
-Set annotations under each PVC's own persistence or cache config, for example:
-
-```yaml
-parseable:
-  distributed:
-    ingestor:
-      persistence:
-        staging:
-          annotations:
-            example.com/backup: "true"
-```
-
-The same `annotations` setting is available under standalone
-`persistence.data` and `persistence.staging`, distributed querier
-`persistence.hotTier`, and prism `persistence` and `cache`. Each applies only to
-its own PVC. Leave it empty when upgrading an existing StatefulSet.
-Adding or changing an annotation in `volumeClaimTemplates` on an existing
-StatefulSet is rejected by Kubernetes. The template only affects new PVCs; it
-does not update PVCs that already exist.
-
-The distributed ingestor readiness-wait init container accepts CPU and memory
-requests and limits under `distributed.ingestor.initContainer.resources`. In
-Enterprise mode, the querier's prism readiness-wait container uses
-`distributed.querier.initContainer.resources`. Both default to requests of
-20m CPU and 16Mi memory, and limits of 250m CPU and 64Mi memory. For example,
-to override the ingestor's requests:
-
-```yaml
-parseable:
-  distributed:
-    ingestor:
-      initContainer:
-        resources:
-          requests:
-            cpu: 50m
-            memory: 32Mi
-```
-
-The same readiness-wait init containers run the image set under `waitImage`
-(`docker.io/curlimages/curl`, pinned to a release rather than `latest`), and
-take a container security context under `initContainer.securityContext` beside
-`resources`. The default meets the Pod Security `restricted` profile: no
-privilege escalation, a read-only root filesystem, every capability dropped,
-the `RuntimeDefault` seccomp profile, and the image's own non-root user by its
-numeric id. To pull the image from a mirror:
-
-```yaml
-parseable:
-  waitImage:
-    repository: registry.example.com/mirror/curlimages/curl
-    tag: "8.23.0"
-```
-
-```sh
-kubectl create namespace parseable
-```
-
-### AWS (S3)
-
-```sh
-kubectl -n parseable create secret generic parseable-env-secret \
-  --from-literal=addr=0.0.0.0:8000 \
-  --from-literal=username=admin --from-literal=password=admin \
-  --from-literal=s3.url=<endpoint> \
-  --from-literal=s3.access.key=<key> --from-literal=s3.secret.key=<secret> \
-  --from-literal=s3.bucket=<bucket> --from-literal=s3.region=<region>
-
-helm install parseable ./ -n parseable -f overlays/aws.yaml
-```
-
-### GCP (GCS)
-
-```sh
-kubectl -n parseable create secret generic parseable-env-secret \
-  --from-literal=addr=0.0.0.0:8000 \
-  --from-literal=username=admin --from-literal=password=admin \
-  --from-literal=gcs.url=<url> --from-literal=gcs.bucket=<bucket>
-
-kubectl -n parseable create secret generic parseable-gcs-key \
-  --from-file=key.json=<path-to-service-account-key.json>
-
-helm install parseable ./ -n parseable -f overlays/gcp.yaml
-```
-
-### Azure (Blob)
-
-```sh
-kubectl -n parseable create secret generic parseable-env-secret \
-  --from-literal=addr=0.0.0.0:8000 \
-  --from-literal=username=admin --from-literal=password=admin \
-  --from-literal=azr.access_key=<key> --from-literal=azr.account=<account> \
-  --from-literal=azr.container=<container> \
-  --from-literal=azr.url=https://<account>.blob.core.windows.net
-
-helm install parseable ./ -n parseable -f overlays/azure.yaml
-```
-
-## Enterprise (adds prism)
-
-Stack `overlays/enterprise.yaml` on top of a store overlay. The chart's default
-Enterprise image still requires the legacy license Secret:
-
-```sh
-kubectl -n parseable create secret generic parseable-license \
-  --from-file=parseable_license.json=<path>/parseable_license.json \
-  --from-file=parseable_license.sig=<path>/parseable_license.sig
-
-kubectl -n parseable create secret generic parseable-cluster-secret \
-  --from-literal=cluster-secret="$(openssl rand -hex 8)"
-
-helm install parseable ./ -n parseable \
-  -f overlays/aws.yaml -f overlays/enterprise.yaml
-```
-
-For Enterprise image `v3.2.7` or newer, omit `license` to start with the
-built-in 50 GB license:
-
-```yaml
-parseable:
-  enterprise:
-    enabled: true
-    image:
-      tag: v3.2.7
-```
-
-To install a license JSON through the helm, create a Secret with the
-JSON file and set `secretName` and `dataKey`:
-
-```sh
-kubectl -n parseable create secret generic parseable-license \
-  --from-file=license.json=<path>/license.json
-```
-
-```yaml
-parseable:
-  enterprise:
-    image:
-      tag: v3.2.7
-    license:
-      secretName: parseable-license
-      dataKey: license.json
-```
-Images older than `v3.2.7` require this legacy configuration.
-
-The chart applies the provided file after the deployment starts. Enterprise
-nodes load the license from object storage. The file must be a single JSON
-object with base64-encoded `license` and `signature` fields. The credentials in
-the configured store Secret must belong to a super-admin in multi-tenant mode.
-
-For existing deployments, keep the legacy settings during an image-only upgrade.
-For a newer image, remove `signature` to apply a combined JSON through the API
-Job, or remove the entire `license` block to use the built-in default.
 
 ## Resources as code
 
