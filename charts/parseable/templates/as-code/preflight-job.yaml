@@ -1,0 +1,461 @@
+{{- $p := .Values.parseable }}
+{{- $force := default (dict) (get $p "force") }}
+{{- $enabled := false }}
+{{- $config := dict }}
+{{- $alertItems := list }}
+{{- $byNamespace := dict }}
+{{- range $section := list "datasets" "apiKeys" "dashboards" "targets" "alerts" }}
+  {{- $value := get $p $section }}
+  {{- $managed := and (kindIs "map" $value) (get $value "enabled") }}
+  {{- $_ := set $config (printf "%sEnabled" $section) $managed }}
+  {{- if $managed }}{{- $enabled = true }}{{- end }}
+{{- end }}
+{{- if $enabled }}
+{{- $keys := list }}
+{{- $datasets := list }}
+{{- if (get $config "datasetsEnabled") }}
+  {{- range $item := $p.datasets.items }}
+    {{- $datasets = append $datasets (dict "name" $item.name "telemetryType" $item.telemetryType "logSource" $item.logSource) }}
+  {{- end }}
+{{- end }}
+{{- $_ := set $config "datasets" $datasets }}
+{{- if (get $config "apiKeysEnabled") }}
+  {{- range $item := $p.apiKeys.items }}
+    {{- $keys = append $keys (dict "name" $item.name "apiKeyType" $item.apiKeyType "secretKeyRef" (hasKey $item "secretKeyRef")) }}
+  {{- end }}
+{{- end }}
+{{- $_ := set $config "apiKeys" $keys }}
+{{- $dashboardNames := list }}
+{{- if (get $config "dashboardsEnabled") }}
+  {{- range $item := $p.dashboards.items }}
+    {{- $dashboardNames = append $dashboardNames (trim $item.name) }}
+  {{- end }}
+{{- end }}
+{{- $_ := set $config "dashboards" $dashboardNames }}
+{{- $targets := list }}
+{{- if (get $config "targetsEnabled") }}
+  {{- range $item := $p.targets.items }}
+    {{- $targets = append $targets (dict "id" $item.id "title" $item.title) }}
+  {{- end }}
+{{- end }}
+{{- $_ := set $config "targets" $targets }}
+{{- if (get $config "alertsEnabled") }}
+  {{- range $index, $item := $p.alerts.items }}
+    {{- $namespace := $.Release.Namespace }}
+    {{- $name := "" }}
+    {{- if hasKey $item "json" }}
+      {{- $name = include "parseable.inlineAlertConfigMapName" (dict "root" $ "item" $item "index" $index) }}
+    {{- else }}
+      {{- $namespace = trim $item.namespace }}
+      {{- $name = trim $item.configMap }}
+    {{- end }}
+    {{- $entry := dict "namespace" $namespace "configMap" $name }}
+    {{- if hasKey $item "name" }}{{- $_ := set $entry "name" (trim $item.name) }}{{- end }}
+    {{- $alertItems = append $alertItems $entry }}
+    {{- $_ := set $byNamespace $namespace (append (default (list) (get $byNamespace $namespace)) $name) }}
+  {{- end }}
+{{- end }}
+{{- $_ := set $config "alerts" $alertItems }}
+{{- $fullname := include "parseable.fullname" . }}
+{{- $name := printf "%s-as-code-preflight" $fullname }}
+{{- $scriptConfigMapName := printf "%s-script" $name }}
+{{- $readerRoleName := printf "%s-%s-as-code-preflight" (trunc 30 $fullname | trimSuffix "-") (sha256sum (printf "%s/%s" .Release.Namespace $fullname) | trunc 8) }}
+{{- $target := printf "%s-querier-service" $fullname }}
+{{- $port := $p.distributed.querier.service.port }}
+{{- if eq $p.deploymentMode "standalone" }}
+  {{- $target = printf "%s-standalone-service" $fullname }}
+  {{- $port = $p.standalone.unified.service.port }}
+{{- else if $p.enterprise.enabled }}
+  {{- $target = printf "%s-prism-service" $fullname }}
+  {{- $port = $p.distributed.prism.service.port }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $scriptConfigMapName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "parseable.labels" . | nindent 4 }}
+data:
+  preflight.py: |-
+    """Read-only preview of destructive Parseable as-code reconciliation changes."""
+    import base64
+    from concurrent.futures import ThreadPoolExecutor
+    import json
+    import os
+    import ssl
+    import sys
+    from urllib.error import HTTPError, URLError
+    from urllib.parse import quote
+    from urllib.request import Request, urlopen
+
+    BASE = os.environ["PARSEABLE_BASE_URL"].rstrip("/")
+    AUTH = base64.b64encode(
+        f'{os.environ["P_USERNAME"]}:{os.environ["P_PASSWORD"]}'.encode()
+    ).decode()
+    CONFIG = json.loads(os.environ["AS_CODE_CONFIG"])
+    TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    CHANGE_LABELS = {
+        "datasets": ("DELETE DATASET AND ITS DATA", "DELETE DATASETS AND THEIR DATA"),
+        "revokeKeys": ("REVOKE API KEY", "REVOKE API KEYS"),
+        "rotateKeys": ("ROTATE API KEY CREDENTIAL", "ROTATE API KEY CREDENTIALS"),
+        "dashboards": ("DELETE DASHBOARD", "DELETE DASHBOARDS"),
+        "targets": ("DELETE TARGET", "DELETE TARGETS"),
+        "alerts": ("DELETE ALERT", "DELETE ALERTS"),
+    }
+
+
+    def get(path):
+        request = Request(BASE + path, headers={"Authorization": f"Basic {AUTH}"})
+        try:
+            with urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as error:
+            raise ValueError(f"GET {path}: HTTP {error.code}") from error
+        except (URLError, TimeoutError, json.JSONDecodeError) as error:
+            raise ValueError(f"GET {path}: {error}") from error
+
+
+    def read_configmap(item):
+        namespace, name = item["namespace"], item["configMap"]
+        with open(TOKEN_PATH, encoding="utf-8") as stream:
+            token = stream.read().strip()
+        url = (
+            "https://kubernetes.default.svc/api/v1/namespaces/"
+            f"{quote(namespace, safe='')}/configmaps/{quote(name, safe='')}"
+        )
+        request = Request(url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urlopen(request, timeout=15, context=ssl.create_default_context(cafile=CA_PATH)) as response:
+                configmap = json.load(response)
+        except HTTPError as error:
+            raise ValueError(f"ConfigMap {namespace}/{name}: HTTP {error.code}") from error
+        except (URLError, TimeoutError, json.JSONDecodeError) as error:
+            raise ValueError(f"ConfigMap {namespace}/{name}: {error}") from error
+        data = configmap.get("data") or {}
+        if not isinstance(data, dict) or len(data) != 1 or configmap.get("binaryData"):
+            raise ValueError(f"ConfigMap {namespace}/{name} needs exactly one text data entry")
+        try:
+            value = json.loads(next(iter(data.values())))
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"ConfigMap {namespace}/{name} contains invalid JSON") from error
+        if not isinstance(value, dict):
+            raise ValueError(f"ConfigMap {namespace}/{name} must contain a JSON object")
+        return value
+
+
+    def datasets():
+        desired = {item["name"]: item for item in CONFIG["datasets"]}
+        listed = get("/api/v1/logstream")
+        if not isinstance(listed, list) or any(not isinstance(item, dict) or not isinstance(item.get("name"), str) for item in listed):
+            raise ValueError("dataset list has an unexpected response")
+        names = sorted({item["name"] for item in listed})
+
+        def inspect(name):
+            try:
+                info = get(f"/api/v1/logstream/{quote(name, safe='')}/info")
+                if not isinstance(info, dict) or info.get("streamType") not in ("UserDefined", "Internal"):
+                    raise ValueError("missing or unknown streamType")
+                if name not in desired:
+                    if info["streamType"] == "UserDefined":
+                        return [("datasets", repr(name))], []
+                    return [], []
+                item = desired[name]
+                problems = []
+                actual_type = info.get("telemetryType", info.get("telemetry_type"))
+                if actual_type != item["telemetryType"]:
+                    problems.append(f"dataset {name!r}: existing telemetryType={actual_type!r}, requested={item['telemetryType']!r}; cannot change in place")
+                if info.get("log_source_format") != item["logSource"]:
+                    problems.append(f"dataset {name!r}: requested logSource={item['logSource']!r} differs from existing dataset; cannot change in place")
+                return [], problems
+            except ValueError as error:
+                return [], [f"dataset {name!r}: {error}"]
+
+        removals, errors = [], []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for section_removals, section_errors in pool.map(inspect, names):
+                removals.extend(section_removals)
+                errors.extend(section_errors)
+        return removals, errors
+
+    def api_keys():
+        desired = CONFIG["apiKeys"]
+        listed = get("/api/prism/v1/apikeys")
+        if not isinstance(listed, list) or any(not isinstance(item, dict) or not isinstance(item.get("keyName"), str) or not isinstance(item.get("keyId"), str) for item in listed):
+            raise ValueError("API key list has an unexpected response")
+        existing = {}
+        values = {}
+        errors = []
+        def fetch_detail(item):
+            try:
+                detail = get(f"/api/prism/v1/apikeys/{quote(item['keyId'], safe='')}")
+                if not isinstance(detail, dict) or not isinstance(detail.get("apiKey"), str):
+                    raise ValueError("unexpected key detail")
+                return detail, None
+            except ValueError as error:
+                return None, str(error)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for item, (detail, error) in zip(listed, pool.map(fetch_detail, listed)):
+                name = item["keyName"]
+                if name in existing:
+                    errors.append(f"API key {name!r}: duplicate existing name")
+                elif error:
+                    errors.append(f"API key {name!r}: {error}")
+                else:
+                    existing[name] = detail
+                    values[detail["apiKey"]] = name
+        desired_names = {item["name"] for item in desired}
+        renamed = set()
+        removals = []
+        for index, item in enumerate(desired):
+            name = item["name"]
+            value = os.environ.get(f"API_KEY_{index}") if item.get("secretKeyRef") else None
+            if item.get("secretKeyRef") and not value:
+                errors.append(f"API key {name!r}: referenced Secret value is missing")
+            if name in existing:
+                expected_role = {"ingestor": "__global_ingestor__", "query": "__global_querier__"}[item["apiKeyType"]]
+                if set(existing[name].get("roles") or []) != {expected_role}:
+                    errors.append(f"API key {name!r}: existing role differs from requested apiKeyType; cannot change in place")
+                if value is not None and existing[name]["apiKey"] != value:
+                    removals.append(("rotateKeys", repr(name)))
+            if name not in existing and value is not None:
+                owner = values.get(value)
+                if owner and owner not in desired_names:
+                    expected_role = {"ingestor": "__global_ingestor__", "query": "__global_querier__"}[item["apiKeyType"]]
+                    if set(existing[owner].get("roles") or []) != {expected_role}:
+                        errors.append(f"API key {name!r}: existing key {owner!r} has incompatible role for rename")
+                    else:
+                        renamed.add(owner)
+        for name in sorted(set(existing) - desired_names - renamed):
+            removals.append(("revokeKeys", repr(name)))
+        return removals, errors
+
+
+    def dashboards():
+        listed = get("/api/v1/dashboards")
+        if not isinstance(listed, list) or any(not isinstance(item, dict) or not isinstance(item.get("title"), str) for item in listed):
+            raise ValueError("dashboard list has an unexpected response")
+        desired = set(CONFIG["dashboards"])
+        return [("dashboards", repr(title)) for title in sorted({item["title"] for item in listed} - desired)], []
+
+
+    def targets():
+        listed = get("/api/v1/targets")
+        if not isinstance(listed, list):
+            raise ValueError("target list has an unexpected response")
+        desired = {item["id"]: item["title"] for item in CONFIG["targets"]}
+        removals, errors = [], []
+        for item in listed:
+            target = item.get("target") if isinstance(item, dict) else None
+            if not isinstance(target, dict) or not isinstance(target.get("id"), str) or not isinstance(target.get("name"), str):
+                errors.append("target list contains an unexpected entry")
+                continue
+            if target["id"] not in desired:
+                removals.append(("targets", f"{target['name']!r} (ID {target['id']})"))
+            elif target["name"] != desired[target["id"]]:
+                errors.append(
+                    f"target ID {target['id']} already has title {target['name']!r}; "
+                    f"changing it to {desired[target['id']]!r} is not supported"
+                )
+        return sorted(removals), errors
+
+
+    def alerts():
+        desired = []
+        errors = []
+        for item in CONFIG["alerts"]:
+            try:
+                data = read_configmap(item)
+                title = item.get("name", data.get("title"))
+                if not isinstance(title, str) or not title.strip():
+                    raise ValueError("missing title")
+                desired.append((title, data.get("id")))
+            except ValueError as error:
+                errors.append(f"alert source {item['namespace']}/{item['configMap']}: {error}")
+        if errors:
+            # The incomplete desired list cannot identify safe alert removals.
+            return [], errors
+        listed = []
+        offset = 0
+        while True:
+            page = get(f"/api/v1/alerts?offset={offset}&limit=1000")
+            if not isinstance(page, list):
+                raise ValueError("alert list has an unexpected response")
+            listed.extend(page)
+            if len(page) < 1000:
+                break
+            offset += len(page)
+        existing = {}
+        titles = {}
+        for item in listed:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("title"), str):
+                errors.append("alert list contains an unexpected entry")
+                continue
+            existing[item["id"]] = item
+            titles.setdefault(item["title"], []).append(item["id"])
+        retained = set()
+        for title, alert_id in desired:
+            if alert_id is not None:
+                if alert_id in existing:
+                    if any(other_id != alert_id for other_id in titles.get(title, [])):
+                        errors.append(f"alert {title!r}: title already belongs to another alert")
+                    retained.add(alert_id)
+                elif title in titles:
+                    errors.append(f"alert {title!r}: configured ID does not match existing alert with same title")
+            elif len(titles.get(title, [])) == 1:
+                retained.add(titles[title][0])
+            elif len(titles.get(title, [])) > 1:
+                errors.append(f"alert {title!r}: duplicate existing title")
+        removals = [("alerts", f"{item['title']!r} (ID {alert_id})") for alert_id, item in existing.items() if alert_id not in retained]
+        return sorted(removals), errors
+
+
+    def main():
+        checks = (
+            ("datasets", datasets), ("apiKeys", api_keys), ("dashboards", dashboards),
+            ("targets", targets), ("alerts", alerts),
+        )
+        removals, errors = [], []
+        for section, check in checks:
+            if not CONFIG.get(f"{section}Enabled"):
+                continue
+            try:
+                section_removals, section_errors = check()
+                removals.extend(section_removals)
+                errors.extend(section_errors)
+            except (ValueError, KeyError, TypeError) as error:
+                errors.append(f"{section}: {error}")
+        if not removals and not errors:
+            return 0
+        if removals:
+            resource = "resource" if len(removals) == 1 else "resources"
+            parts = [f"DEPLOYMENT BLOCKED: {len(removals)} existing {resource} would be removed or replaced"]
+            groups = {}
+            for kind, name in removals:
+                groups.setdefault(kind, []).append(name)
+            for kind, names in groups.items():
+                label = CHANGE_LABELS[kind][len(names) > 1]
+                parts.append(f"{label} ({len(names)}): {', '.join(names)}")
+        else:
+            parts = ["DEPLOYMENT BLOCKED: configuration problems found"]
+        if errors:
+            parts.append("PROBLEMS: " + "; ".join(errors))
+        parts.append("NOTHING CHANGED BY THIS CHECK")
+        if errors:
+            parts.append("NEXT: Fix the problems before retrying; force will not fix them")
+        else:
+            parts.append("NEXT: Update Helm values to keep these resources, or explicitly allow these changes")
+            parts.append("HELM: add --set parseable.force.destructiveChanges=true to your existing upgrade command; reset it to false after approval to avoid accidental future removals")
+        print(" | ".join(parts), flush=True)
+        return 1
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "parseable.labels" . | nindent 4 }}
+{{- range $namespace, $names := $byNamespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $readerRoleName }}
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: {{ uniq $names | toJson }}
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $readerRoleName }}
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ $readerRoleName }}
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "parseable.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-output-log-policy": hook-failed
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  activeDeadlineSeconds: {{ default 420 (get (default (dict) $p.preflight) "activeDeadlineSeconds") }}
+  template:
+    metadata:
+      labels:
+        {{- include "parseable.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      securityContext:
+        {{- toYaml $p.podSecurityContext | nindent 8 }}
+      {{- if (get $force "destructiveChanges") }}
+      containers:
+        - name: preflight
+          image: docker.io/library/python:3.12-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-c", "print('Preflight skipped: destructive changes explicitly allowed for this upgrade')"]
+      {{- else }}
+      {{- include "parseable.waitForApi" . | nindent 6 }}
+      volumes:
+        - name: script
+          configMap:
+            name: {{ $scriptConfigMapName }}
+      containers:
+        - name: preflight
+          image: docker.io/library/python:3.12-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/scripts/preflight.py"]
+          env:
+            - name: AS_CODE_CONFIG
+              value: {{ toJson $config | quote }}
+            - name: PARSEABLE_BASE_URL
+              value: {{ printf "http://%s.%s:%v" $target .Release.Namespace $port | quote }}
+            - name: P_USERNAME
+              valueFrom: { secretKeyRef: { name: {{ $p.store.secretName }}, key: username } }
+            - name: P_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $p.store.secretName }}, key: password } }
+            {{- if (get $config "apiKeysEnabled") }}
+            {{- range $index, $item := $p.apiKeys.items }}
+            {{- if hasKey $item "secretKeyRef" }}
+            - name: API_KEY_{{ $index }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $item.secretKeyRef.name | quote }}
+                  key: {{ $item.secretKeyRef.key | quote }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+      {{- end }}
+{{- end }}
