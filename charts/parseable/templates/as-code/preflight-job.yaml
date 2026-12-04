@@ -166,8 +166,18 @@ data:
                 actual_type = info.get("telemetryType", info.get("telemetry_type"))
                 if actual_type != item["telemetryType"]:
                     problems.append(f"dataset {name!r}: existing telemetryType={actual_type!r}, requested={item['telemetryType']!r}; cannot change in place")
-                if info.get("log_source_format") != item["logSource"]:
-                    problems.append(f"dataset {name!r}: requested logSource={item['logSource']!r} differs from existing dataset; cannot change in place")
+                log_sources = info.get("logSource")
+                if not isinstance(log_sources, list) or any(
+                    not isinstance(source, dict) or not isinstance(source.get("log_source_format"), str)
+                    for source in log_sources
+                ):
+                    raise ValueError("dataset info has an unexpected logSource response")
+                actual_sources = {source["log_source_format"] for source in log_sources}
+                if item["logSource"] not in actual_sources:
+                    problems.append(
+                        f"dataset {name!r}: existing logSource={sorted(actual_sources)!r}, "
+                        f"requested={item['logSource']!r}; cannot change in place"
+                    )
                 return [], problems
             except ValueError as error:
                 return [], [f"dataset {name!r}: {error}"]
