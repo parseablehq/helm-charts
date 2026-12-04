@@ -21,10 +21,15 @@ Create a default fully qualified app name.
 {{- end }}
 {{- end }}
 
-{{/* Give invalid as-code section shapes a useful error before Helm renders a Job. */}}
+{{/* Validate as-code sections with actionable errors before Helm renders a Job. */}}
 {{- define "parseable.validateAsCodeSection" -}}
-{{- if and (hasKey .values .section) (not (kindIs "map" (index .values .section))) -}}
-  {{- fail (printf "parseable.%s must use enabled and items. Example: %s: {enabled: true, items: []}. Omit it or set enabled: false to skip." .section .section) -}}
+{{- if hasKey .values .section -}}
+  {{- $section := index .values .section -}}
+  {{- if not (kindIs "map" $section) -}}
+    {{- fail (printf "parseable.%s must be an object with enabled and items. Set enabled: false to leave existing resources unchanged." .section) -}}
+  {{- else if not (hasKey $section "enabled") -}}
+    {{- fail (printf "parseable.%s.enabled is missing. Set enabled: true to manage the resources listed in items, or enabled: false to leave existing resources unchanged." .section) -}}
+  {{- end -}}
 {{- end -}}
 {{- end -}}
 
