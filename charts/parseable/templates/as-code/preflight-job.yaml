@@ -57,7 +57,7 @@
 {{- end }}
 {{- $_ := set $config "alerts" $alertItems }}
 {{- $fullname := include "parseable.fullname" . }}
-{{- $name := printf "%s-as-code-preflight" $fullname }}
+{{- $name := printf "%s-as-code-preflight" (trunc 45 $fullname | trimSuffix "-") }}
 {{- $scriptConfigMapName := printf "%s-script" $name }}
 {{- $readerRoleName := printf "%s-%s-as-code-preflight" (trunc 30 $fullname | trimSuffix "-") (sha256sum (printf "%s/%s" .Release.Namespace $fullname) | trunc 8) }}
 {{- $target := printf "%s-querier-service" $fullname }}
