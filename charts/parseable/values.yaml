@@ -456,6 +456,16 @@ parseable:
   ## The items list is the complete desired set; items: [] deletes all resources
   ## of that type, including ones created through the UI.
 
+  ## Destructive as-code changes are blocked by a read-only preflight Job.
+  ## Review its full report, then set force.destructiveChanges=true for a
+  ## deliberate run. Reset it to false after approving the changes.
+  force:
+    destructiveChanges: false
+
+  ## Increase for large installations; Helm --timeout must be longer.
+  preflight:
+    activeDeadlineSeconds: 420
+
   ## DATASETS
   ## Required: name, telemetryType, logSource.
   ##   telemetryType: logs | metrics | traces

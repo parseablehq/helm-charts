@@ -55,7 +55,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ $fullname }}-api-keys-config
+  name: {{ $fullname }}-as-code-api-keys-script
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "parseable.labels" . | nindent 4 }}
@@ -79,6 +79,7 @@ data:
         f'{os.environ["P_USERNAME"]}:{os.environ["P_PASSWORD"]}'.encode()
     ).decode()
     PATH = "/api/prism/v1/apikeys"
+    ALLOW_DESTRUCTIVE_CHANGES = {{ ternary "True" "False" (default false (get (default (dict) $p.force) "destructiveChanges")) }}
     API_KEY_ROLES = {"ingestor": "__global_ingestor__", "query": "__global_querier__"}
     UUID_V4 = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
 
@@ -183,6 +184,12 @@ data:
                 raise ReconcileError("GET /api/prism/v1/apikeys returned an unexpected response")
             if len({item["keyId"] for item in listed}) != len(listed):
                 raise ReconcileError("API key list contains duplicate IDs")
+            if listed and not ALLOW_DESTRUCTIVE_CHANGES:
+                raise ReconcileError(
+                    "API keys appeared after preflight: "
+                    + ", ".join(repr(item["keyName"]) for item in listed)
+                    + ". No revocation performed; rerun Helm to review the current state"
+                )
             failures = []
             for item in listed:
                 name, key_id = item["keyName"], item["keyId"]
@@ -305,6 +312,17 @@ data:
                 if "apiKey" in update[5]:
                     completed_rotations.add(update[0])
 
+        # Block newly discovered revocations or rotations before changing any key.
+        if not ALLOW_DESTRUCTIVE_CHANGES:
+            renamed = {old_name for _, _, _, _, old_name, _ in pending_updates if old_name}
+            unapproved = (set(existing) - wanted_names - renamed) | early_deletions | rotations
+            if unapproved:
+                raise ReconcileError(
+                    "API keys changed after preflight: "
+                    + ", ".join(repr(name) for name in sorted(unapproved))
+                    + ". No revocation or rotation performed; rerun Helm to review the current state"
+                )
+
         # An omitted key may own a value needed by a retained key. Revoke it
         # before the PATCH; all other omitted keys are revoked at the end.
         for name in sorted(early_deletions):
@@ -417,7 +435,7 @@ spec:
       volumes:
         - name: script
           configMap:
-            name: {{ $fullname }}-api-keys-config
+            name: {{ $fullname }}-as-code-api-keys-script
       containers:
         - name: reconcile-api-keys
           image: docker.io/library/python:3.12-alpine

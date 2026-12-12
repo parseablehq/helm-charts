@@ -151,6 +151,7 @@ spec:
                   f'{os.environ["P_USERNAME"]}:{os.environ["P_PASSWORD"]}'.encode()
               ).decode()
               ulid_pattern = re.compile(r'^[0-7][0-9A-HJKMNP-TV-Z]{25}$')
+              ALLOW_DESTRUCTIVE_CHANGES = {{ ternary "True" "False" (default false (get (default (dict) $p.force) "destructiveChanges")) }}
 
               TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
               CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
@@ -460,6 +461,26 @@ spec:
                           raise ValueError(
                               f'target {target_name!r} is used by alert(s): {names}; '
                               'remove those alerts or switch them to another target before changing its ID'
+                          )
+
+                  if not ALLOW_DESTRUCTIVE_CHANGES:
+                      unexpected_alerts = sorted(
+                          alert["title"] for alert_id, alert in alerts_by_id.items()
+                          if manage_alerts and alert_id not in seen_resolved_ids
+                      )
+                      unexpected_targets = sorted(
+                          item["target"]["name"] for item in targets_response
+                          if manage_targets and item["target"]["id"] not in desired_target_ids
+                      )
+                      if unexpected_alerts or unexpected_targets:
+                          details = []
+                          if unexpected_alerts:
+                              details.append("alerts: " + ", ".join(repr(name) for name in unexpected_alerts))
+                          if unexpected_targets:
+                              details.append("targets: " + ", ".join(repr(name) for name in unexpected_targets))
+                          raise ValueError(
+                              "Resources changed after preflight (" + "; ".join(details)
+                              + "). No deletion performed; rerun Helm to review the current state"
                           )
 
                   for target_id in replacement_ids:

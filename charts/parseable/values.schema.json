@@ -81,10 +81,30 @@
             }
           }
         },
+        "force": {
+          "type": "object",
+          "description": "Overrides for explicitly approved operations.",
+          "properties": {
+            "destructiveChanges": {
+              "type": "boolean",
+              "description": "Skip the as-code preflight and allow destructive resource changes during this sync. Keep false for normal deployments."
+            }
+          }
+        },
+        "preflight": {
+          "type": "object",
+          "description": "Preflight Job timing for large installations.",
+          "properties": {
+            "activeDeadlineSeconds": {
+              "type": "integer",
+              "minimum": 60,
+              "description": "Maximum Job runtime in seconds; set Helm --timeout longer than this value."
+            }
+          }
+        },
         "datasets": {
           "type": ["object", "array", "null"],
           "description": "Configure datasets reconciliation; omit this section or set enabled to false to leave existing resources unchanged.",
-          "required": ["enabled"],
           "properties": {
             "enabled": {"type": "boolean", "description": "Run datasets reconciliation when true."},
             "items": {
@@ -186,7 +206,6 @@
         "apiKeys": {
           "type": ["object", "array", "null"],
           "description": "Configure apiKeys reconciliation; omit this section or set enabled to false to leave existing resources unchanged.",
-          "required": ["enabled"],
           "properties": {
             "enabled": {"type": "boolean", "description": "Run apiKeys reconciliation when true."},
             "items": {
@@ -219,7 +238,6 @@
         "dashboards": {
           "type": ["object", "array", "null"],
           "description": "Configure dashboards reconciliation; omit this section or set enabled to false to leave existing resources unchanged.",
-          "required": ["enabled"],
           "properties": {
             "enabled": {"type": "boolean", "description": "Run dashboards reconciliation when true."},
             "items": {
@@ -241,7 +259,6 @@
         "targets": {
           "type": ["object", "array", "null"],
           "description": "Configure targets reconciliation; omit this section or set enabled to false to leave existing resources unchanged.",
-          "required": ["enabled"],
           "properties": {
             "enabled": {"type": "boolean", "description": "Run targets reconciliation when true."},
             "items": {
@@ -296,7 +313,6 @@
         "alerts": {
           "type": ["object", "array", "null"],
           "description": "Configure alerts reconciliation; omit this section or set enabled to false to leave existing resources unchanged.",
-          "required": ["enabled"],
           "properties": {
             "enabled": {"type": "boolean", "description": "Run alerts reconciliation when true."},
             "items": {
