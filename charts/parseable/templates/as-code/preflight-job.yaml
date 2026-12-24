@@ -15,7 +15,11 @@
 {{- $datasets := list }}
 {{- if (get $config "datasetsEnabled") }}
   {{- range $item := $p.datasets.items }}
-    {{- $datasets = append $datasets (dict "name" $item.name "telemetryType" $item.telemetryType "logSource" $item.logSource) }}
+    {{- $dataset := dict "name" $item.name "telemetryType" $item.telemetryType "logSource" $item.logSource }}
+    {{- if $item.retention }}
+      {{- $_ := set $dataset "retentionDuration" (printf "%v" $item.retention.duration) }}
+    {{- end }}
+    {{- $datasets = append $datasets $dataset }}
   {{- end }}
 {{- end }}
 {{- $_ := set $config "datasets" $datasets }}
@@ -98,6 +102,7 @@ data:
     CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
     CHANGE_LABELS = {
         "datasets": ("DELETE DATASET AND ITS DATA", "DELETE DATASETS AND THEIR DATA"),
+        "retention": ("SHORTEN DATASET RETENTION", "SHORTEN DATASET RETENTION"),
         "revokeKeys": ("REVOKE API KEY", "REVOKE API KEYS"),
         "rotateKeys": ("ROTATE API KEY CREDENTIAL", "ROTATE API KEY CREDENTIALS"),
         "dashboards": ("DELETE DASHBOARD", "DELETE DASHBOARDS"),
@@ -178,7 +183,26 @@ data:
                         f"dataset {name!r}: existing logSource={sorted(actual_sources)!r}, "
                         f"requested={item['logSource']!r}; cannot change in place"
                     )
-                return [], problems
+                removals = []
+                duration = item.get("retentionDuration")
+                if duration and duration != "0d":
+                    requested_days = int(duration[:-1])
+                    rules = get(f"/api/v1/logstream/{quote(name, safe='')}/retention")
+                    if not isinstance(rules, list) or any(
+                        not isinstance(rule, dict)
+                        or rule.get("action") != "delete"
+                        or not isinstance(rule.get("duration"), str)
+                        or not rule["duration"].endswith("d")
+                        or not rule["duration"][:-1].isdigit()
+                        or int(rule["duration"][:-1]) < 1
+                        for rule in rules
+                    ):
+                        raise ValueError("retention rules have an unexpected response")
+                    current_days = min((int(rule["duration"][:-1]) for rule in rules), default=None)
+                    if current_days is None or requested_days < current_days:
+                        current = f"{current_days}d" if current_days is not None else "none"
+                        removals.append(("retention", f"{name!r} ({current} -> {duration})"))
+                return removals, problems
             except ValueError as error:
                 return [], [f"dataset {name!r}: {error}"]
 
@@ -415,7 +439,7 @@ metadata:
 spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 86400
-  activeDeadlineSeconds: {{ default 420 (get (default (dict) $p.preflight) "activeDeadlineSeconds") }}
+  activeDeadlineSeconds: {{ $p.preflight.activeDeadlineSeconds }}
   template:
     metadata:
       labels:

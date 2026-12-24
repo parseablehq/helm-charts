@@ -464,7 +464,7 @@ parseable:
 
   ## Increase for large installations; Helm --timeout must be longer.
   preflight:
-    activeDeadlineSeconds: 420
+    activeDeadlineSeconds: 300
 
   ## DATASETS
   ## Required: name, telemetryType, logSource.

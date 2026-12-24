@@ -79,7 +79,7 @@ entries:
     created: "2026-12-12T11:45:00.45411+05:30"
     description: Helm chart for Parseable (OSS and Enterprise). Columnar data lake
       platform - purpose built for observability
-    digest: 9389f0ea7053023bd48a98c508d5504301ff6fa5c67ba6c463031674799d26fc
+    digest: 6df2bb547e3170281a3be54d3382a2e8537c6501f6ac1b4a49a09774dd9c3e82
     home: https://www.parseable.com
     icon: https://raw.githubusercontent.com/parseablehq/.github/main/images/logo.svg
     keywords:
