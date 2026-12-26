@@ -218,6 +218,17 @@ Review the desired lists carefully before upgrading a release. Datasets are
 reconciled before API keys, dashboards, targets, and alerts; targets are applied
 before alerts and obsolete targets are removed after alert reconciliation.
 
+Before applying these lists, a preflight Job checks for deletions and
+replacements. If it finds any, Helm stops and reports the affected resources.
+Add resources to `items` to keep them, or disable that section. If Helm shows
+only `Job Failed`, read the report with
+`kubectl logs job/<fullname>-as-code-preflight -n <namespace>` before retrying.
+
+To approve the reported changes, rerun the upgrade with
+`--set parseable.force.destructiveChanges=true`. This skips the preflight check;
+the resource Jobs still run. Set the value back to `false` in your next Helm
+command or Argo CD Helm parameters so future removals are checked again.
+
 ## Datasets
 
 Set `parseable.datasets.enabled: true` and provide the complete dataset list.

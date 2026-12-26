@@ -101,6 +101,7 @@ spec:
               AUTH = base64.b64encode(
                   f'{os.environ["P_USERNAME"]}:{os.environ["P_PASSWORD"]}'.encode()
               ).decode()
+              ALLOW_DESTRUCTIVE_CHANGES = {{ ternary "True" "False" (default false (get (default (dict) $p.force) "destructiveChanges")) }}
               API_PATH = "/api/v1/dashboards"
               ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
               TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
@@ -262,6 +263,14 @@ spec:
                           raise ValueError(f"Parseable has duplicate dashboard title {title!r}; no changes made")
                       existing[title] = item["dashboardId"]
 
+                  pending_deletions = sorted(set(existing) - set(desired))
+                  if pending_deletions and not ALLOW_DESTRUCTIVE_CHANGES:
+                      raise ValueError(
+                          "Dashboard(s) appeared after preflight: "
+                          + ", ".join(repr(title) for title in pending_deletions)
+                          + ". No deletion performed; rerun Helm to review the current state"
+                      )
+
                   for title, payload in desired.items():
                       dashboard_id = existing.get(title)
                       if dashboard_id:
@@ -279,10 +288,9 @@ spec:
                           api_request("POST", API_PATH, payload)
                           print(f"Created dashboard: {title}", flush=True)
 
-                  for title, dashboard_id in existing.items():
-                      if title not in desired:
-                          api_request("DELETE", f"{API_PATH}/{dashboard_id}")
-                          print(f"Deleted dashboard: {title}", flush=True)
+                  for title in pending_deletions:
+                      api_request("DELETE", f"{API_PATH}/{existing[title]}")
+                      print(f"Deleted dashboard: {title}", flush=True)
 
 
               def wait_for_api():
