@@ -75,6 +75,33 @@ entries:
     version: 0.1.0
   parseable:
   - apiVersion: v2
+    appVersion: v3.2.10
+    created: "2026-12-26T11:41:35.922244+05:30"
+    description: Helm chart for Parseable (OSS and Enterprise). Columnar data lake
+      platform - purpose built for observability
+    digest: 6cefbd86a645198c15aa05e8f69ad8385bf528345e3fe6d7430f8925fbd41419
+    home: https://www.parseable.com
+    icon: https://raw.githubusercontent.com/parseablehq/.github/main/images/logo.svg
+    keywords:
+    - parseable
+    - observability
+    - logs
+    - metrics
+    - traces
+    - data-lake
+    maintainers:
+    - email: hi@parseable.com
+      name: Parseable Team
+      url: https://parseable.com
+    name: parseable
+    sources:
+    - https://github.com/parseablehq/parseable
+    - https://github.com/parseablehq/helm-charts
+    type: application
+    urls:
+    - https://charts.parseable.com/helm-releases/parseable-3.2.10.tgz
+    version: 3.2.10
+  - apiVersion: v2
     appVersion: v3.2.9
     created: "2026-12-12T11:45:00.45411+05:30"
     description: Helm chart for Parseable (OSS and Enterprise). Columnar data lake
@@ -574,4 +601,4 @@ entries:
     urls:
     - https://charts.parseable.com/helm-releases/parseable-enterprise-2.8.3.tgz
     version: 2.8.3
-generated: "2026-12-12T11:45:00.427218+05:30"
+generated: "2026-12-26T11:41:35.919228+05:30"
