@@ -78,6 +78,14 @@
                   }
                 }
               }
+            },
+            "auditLogging": {
+              "type": "object",
+              "description": "Enterprise audit events are written to a file in each pod. Available in standalone and distributed modes.",
+              "properties": {
+                "enabled": {"type": "boolean", "description": "Write API audit events to a file when true."},
+                "filePath": {"type": "string", "minLength": 1, "description": "Absolute path to the audit log file inside each pod. The default is on the staging volume."}
+              }
             }
           }
         },

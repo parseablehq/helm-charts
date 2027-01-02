@@ -159,6 +159,26 @@ Image reference for the readiness-wait init containers.
 {{- end -}}
 {{- end }}
 
+{{/* Audit logging uses the Enterprise binary's file writer. */}}
+{{- define "parseable.validateAuditLogging" -}}
+{{- if hasKey .Values.parseable "auditLogging" -}}
+  {{- fail "parseable.auditLogging is not a chart value; audit logging is Enterprise-only. Set parseable.enterprise.enabled=true and use parseable.enterprise.auditLogging" -}}
+{{- end -}}
+{{- $ent := .Values.parseable.enterprise -}}
+{{- $audit := $ent.auditLogging -}}
+{{- if or (hasKey $audit "server") (hasKey $audit "username") (hasKey $audit "password") (hasKey $audit "existingSecret") -}}
+  {{- fail "parseable.enterprise.auditLogging no longer accepts server, username, password, or existingSecret; use filePath to write audit events to a local file" -}}
+{{- end -}}
+{{- if $audit.enabled -}}
+  {{- if not $ent.enabled -}}
+    {{- fail "parseable.enterprise.auditLogging.enabled requires parseable.enterprise.enabled=true" -}}
+  {{- end -}}
+  {{- if or (not (hasPrefix "/" $audit.filePath)) (contains ".." $audit.filePath) -}}
+    {{- fail "parseable.enterprise.auditLogging.filePath must be an absolute path without '..'" -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}
+
 {{/* Enterprise standalone versioned images require P_MODE=all support from v3.2.8. */}}
 {{- define "parseable.validateEnterpriseStandaloneImage" -}}
 {{- $ent := .Values.parseable.enterprise -}}

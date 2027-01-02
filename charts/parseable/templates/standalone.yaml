@@ -2,6 +2,7 @@
 {{- $p := .Values.parseable }}
 {{- $ent := $p.enterprise }}
 {{- include "parseable.validateEnterpriseValues" . }}
+{{- include "parseable.validateAuditLogging" . }}
 {{- include "parseable.validateEnterpriseStandaloneImage" . }}
 {{- include "parseable.validateEnterpriseLicense" . }}
 {{- $node := $p.standalone.unified }}
@@ -105,6 +106,10 @@ spec:
             {{- range $key, $value := $node.env }}
             - name: {{ $key }}
               value: {{ tpl (toString $value) $ | quote }}
+            {{- end }}
+            {{- if and $ent.enabled $ent.auditLogging.enabled }}
+            - name: P_AUDIT_LOGS_FILE_PATH
+              value: {{ $ent.auditLogging.filePath | quote }}
             {{- end }}
             # object store credentials + admin user from the store secret
             - name: P_USERNAME
