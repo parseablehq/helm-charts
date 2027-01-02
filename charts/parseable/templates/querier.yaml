@@ -239,20 +239,8 @@ spec:
             {{- end }}
             {{- end }}
             {{- if $ent.auditLogging.enabled }}
-            - name: P_AUDIT_LOGGER
-              value: {{ $ent.auditLogging.server | quote }}
-            - name: P_AUDIT_USERNAME
-              value: {{ $ent.auditLogging.username | quote }}
-            {{- if $ent.auditLogging.existingSecret.name }}
-            - name: P_AUDIT_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $ent.auditLogging.existingSecret.name }}
-                  key: {{ $ent.auditLogging.existingSecret.key }}
-            {{- else }}
-            - name: P_AUDIT_PASSWORD
-              value: {{ $ent.auditLogging.password | quote }}
-            {{- end }}
+            - name: P_AUDIT_LOGS_FILE_PATH
+              value: {{ $ent.auditLogging.filePath | quote }}
             {{- end }}
             {{- end }}
           ports:
